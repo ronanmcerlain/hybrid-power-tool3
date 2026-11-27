@@ -1,0 +1,179 @@
+{
+  "name": "karratha-mining",
+  "description": "Karratha mining camp, 50 % RE, single-axis tracking, hours-based maintenance, $2.20/L fuel",
+  "config": {
+    "schemaVersion": 3,
+    "projectInfo": {
+      "name": "Hybrid Power Feasibility Study",
+      "client": "",
+      "reference": "",
+      "engineer": "",
+      "date": "2026-11-27",
+      "revision": "A"
+    },
+    "site": {
+      "name": "Karratha, WA",
+      "lat": -20.74,
+      "lon": 116.85
+    },
+    "load": {
+      "profile24": [
+        300,
+        250,
+        250,
+        250,
+        250,
+        300,
+        500,
+        700,
+        650,
+        600,
+        600,
+        600,
+        600,
+        650,
+        650,
+        600,
+        550,
+        500,
+        600,
+        700,
+        650,
+        500,
+        400,
+        350
+      ],
+      "loadScale": 1
+    },
+    "targets": {
+      "renewablePct": 50,
+      "renewDays": 0,
+      "dfStart": 10,
+      "dfEnd": 16
+    },
+    "pv": {
+      "typeIndex": 0,
+      "trackingIndex": 1,
+      "prBase": 0.93,
+      "soilingPct": 5,
+      "mismatchPct": 2,
+      "inverterEffPct": 96.5,
+      "dcacRatio": 1.2,
+      "minKWp": 0,
+      "maxKWp": 15000
+    },
+    "battery": {
+      "typeIndex": 0,
+      "hours": 4,
+      "cRate": 0.5,
+      "minKWh": 0,
+      "maxKWh": 50000,
+      "maxKW": 15000,
+      "chargeSource": "both",
+      "calendarLifeYr": 12,
+      "replacementCostPct": 70
+    },
+    "thermal": {
+      "modelIndex": 1,
+      "overrides": {
+        "sfcCurve": [
+          0.3148,
+          0.2775,
+          0.255,
+          0.2475,
+          0.24
+        ],
+        "co2Factor": 2.68,
+        "maintCost": 45,
+        "serviceInterval": 500,
+        "minorServiceCost": 2500,
+        "majorServiceCost": 45000,
+        "overhaulInterval": 15000
+      },
+      "autoSize": true,
+      "setSizeKW": 0,
+      "qty": 1,
+      "minLoadPct": 30,
+      "spinningReservePct": 10,
+      "maintBasis": "hours"
+    },
+    "costs": {
+      "pv": 1100,
+      "batt": 800,
+      "diesel": 450,
+      "fuel": 2.2,
+      "bosPct": 15,
+      "epcPct": 12,
+      "land": 0
+    },
+    "opex": {
+      "pvOM": 15,
+      "battOM": 10,
+      "dieselOM": 0,
+      "dieselOMauto": true,
+      "insurancePct": 0.5,
+      "siteManagement": 0,
+      "networkFees": 0,
+      "spares": 0,
+      "envCompliance": 0,
+      "waterChem": 0,
+      "remoteMonitoring": 0
+    },
+    "finance": {
+      "fuelEscPct": 3,
+      "discountPct": 8,
+      "projectLifeYr": 25,
+      "inflationPct": 2.5
+    },
+    "baseline": {
+      "capexFactor": 1,
+      "maintFactor": 1
+    }
+  },
+  "tolerance": {
+    "energyPct": 0.5,
+    "financePct": 1,
+    "sizeAbs": 1
+  },
+  "checkedBy": "",
+  "checkedDate": "",
+  "expected": {
+    "pv": 1480,
+    "pvInverter": 1233,
+    "batt": 2222,
+    "pow": 770,
+    "diesel": 770,
+    "renew": 2190000,
+    "dEn": 2190000,
+    "fuel": 593345,
+    "dieselOnlyFuelAnn": 1108794,
+    "sfcEff": 0.271,
+    "sfcBaseline": 0.253,
+    "hCap": 4774748,
+    "dCap2": 388080,
+    "npv": 8763403,
+    "lcoeH": 0.566,
+    "lcoeD": 0.753,
+    "co2S": 1381
+  },
+  "legacy": {
+    "pv": 1351,
+    "pvInverter": 1125,
+    "batt": 2222,
+    "pow": 770,
+    "diesel": 840,
+    "renew": 2190000,
+    "dEn": 2190000,
+    "fuel": 649554,
+    "dieselOnlyFuelAnn": 1299108,
+    "sfcEff": 0.297,
+    "sfcBaseline": null,
+    "hCap": 4626638,
+    "dCap2": 415800,
+    "npv": -14545647,
+    "lcoeH": 0.562,
+    "lcoeD": 0.974,
+    "co2S": 1741,
+    "_note": "v2.1 outputs for the same inputs (v2.1 used PR 0.82 and ignored several inputs; its NPV sign was inverted). Comparison only."
+  }
+}

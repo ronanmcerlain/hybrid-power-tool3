@@ -3,5 +3,9 @@ import react from '@vitejs/plugin-react';
 
 export default defineConfig({
   plugins: [react()],
-  base: '/hybrid-power-tool3/'
+  base: '/hybrid-power-tool3/',
+  test: {
+    environment: 'node',
+    include: ['tests/**/*.test.js'],
+  },
 });

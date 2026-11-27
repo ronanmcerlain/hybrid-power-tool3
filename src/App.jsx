@@ -1,215 +1,14 @@
-import React, { useState, useEffect, useCallback, useRef } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { LineChart, Line, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, PieChart, Pie, Cell, AreaChart, Area, ComposedChart, ReferenceLine } from "recharts";
 import { Sun, Battery, Zap, AlertTriangle, Download, Upload, ChevronDown, ChevronRight, Settings, DollarSign, BarChart3, FileText, Fuel, Leaf, TrendingUp, Info, Share2, Save } from "lucide-react";
 
-const LOCATIONS = [
-  { name: 'Perth, WA', lat: -31.95, lon: 115.86 },
-  { name: 'Darwin, NT', lat: -12.46, lon: 130.84 },
-  { name: 'Karratha, WA', lat: -20.74, lon: 116.85 },
-  { name: 'Alice Springs, NT', lat: -23.70, lon: 133.88 },
-  { name: 'Kalgoorlie, WA', lat: -30.75, lon: 121.47 },
-  { name: 'Broome, WA', lat: -17.96, lon: 122.24 },
-  { name: 'Mt Isa, QLD', lat: -20.73, lon: 139.49 },
-  { name: 'Coober Pedy, SA', lat: -29.01, lon: 134.76 },
-  { name: 'Townsville, QLD', lat: -19.25, lon: 146.77 },
-  { name: 'Custom', lat: -25, lon: 130 },
-];
+import {
+  runQuick, defaultConfig, defaultThermalOverrides, monthlyIrradiance, CURVE_LOADS,
+  LOCATIONS, LOAD_PATTERNS, THERMAL_MODELS, BATTERY_TYPES, PV_TYPES, TRACKING,
+} from "./engine/index.js";
+import { saveLocal, loadLocal, shareUrl, fromLocation, exportFile, importFile } from "./state/projectFile.js";
 
-const LOAD_PATTERNS = {
-  flat:       { label: 'Flat 500kW',       data: Array(24).fill(500) },
-  commercial: { label: 'Commercial',        data: [200,200,200,200,200,250,400,600,700,750,800,800,750,800,800,750,700,600,500,400,350,300,250,200] },
-  industrial: { label: 'Industrial 24/7',   data: [400,400,400,400,400,500,700,900,950,1000,1000,1000,950,1000,1000,950,900,700,500,450,400,400,400,400] },
-  mining:     { label: 'Mining Camp',       data: [300,250,250,250,250,300,500,700,650,600,600,600,600,650,650,600,550,500,600,700,650,500,400,350] },
-  processing: { label: 'Processing Plant',  data: [800,800,800,800,800,850,1000,1200,1200,1200,1200,1200,1200,1200,1200,1200,1000,900,850,800,800,800,800,800] },
-  resort:     { label: 'Remote Resort',     data: [150,120,100,100,100,120,200,350,400,350,300,300,350,350,300,300,350,400,500,550,500,400,300,200] },
-  telecoms:   { label: 'Telecoms Tower',    data: Array(24).fill(50) },
-};
-
-// Expanded Thermal Generation models
-// sfcBase = SFC at rated load (L/kWh or m³/kWh for gas)
-// sfcPart = SFC at ~30% load
-// sfcMid  = SFC at ~60% load
-// serviceInterval = hours between scheduled services
-// minorServiceCost = cost per minor service ($)
-// majorServiceCost = cost per major overhaul ($)
-// overhaulInterval = hours between major overhauls
-// maintCost = annualised $/kW/yr (used in financial model)
-// fuelUnit = display unit for fuel
-const THERMAL_MODELS = [
-  {
-    name: 'Diesel — Small (<100 kW)',
-    fuelType: 'Diesel',
-    fuelUnit: 'L',
-    sfcBase: 0.280,
-    sfcMid:  0.295,
-    sfcPart: 0.350,
-    maintCost: 35,
-    serviceInterval: 250,
-    minorServiceCost: 800,
-    majorServiceCost: 12000,
-    overhaulInterval: 10000,
-    co2Factor: 2.68,
-    notes: 'Typical air-cooled or small liquid-cooled set. High part-load penalty.',
-  },
-  {
-    name: 'Diesel — Medium (100–500 kW)',
-    fuelType: 'Diesel',
-    fuelUnit: 'L',
-    sfcBase: 0.240,
-    sfcMid:  0.255,
-    sfcPart: 0.300,
-    maintCost: 45,
-    serviceInterval: 500,
-    minorServiceCost: 2500,
-    majorServiceCost: 45000,
-    overhaulInterval: 15000,
-    co2Factor: 2.68,
-    notes: 'Workhorse remote-area set. Good support network across Australia.',
-  },
-  {
-    name: 'Diesel — Large (500–2000 kW)',
-    fuelType: 'Diesel',
-    fuelUnit: 'L',
-    sfcBase: 0.210,
-    sfcMid:  0.225,
-    sfcPart: 0.270,
-    maintCost: 55,
-    serviceInterval: 500,
-    minorServiceCost: 6000,
-    majorServiceCost: 120000,
-    overhaulInterval: 20000,
-    co2Factor: 2.68,
-    notes: 'Turbocharged 4-stroke. Common in mining and processing.',
-  },
-  {
-    name: 'Diesel — High-Speed (>2 MW)',
-    fuelType: 'Diesel',
-    fuelUnit: 'L',
-    sfcBase: 0.200,
-    sfcMid:  0.215,
-    sfcPart: 0.250,
-    maintCost: 70,
-    serviceInterval: 1000,
-    minorServiceCost: 15000,
-    majorServiceCost: 300000,
-    overhaulInterval: 30000,
-    co2Factor: 2.68,
-    notes: 'High-speed 16-cyl sets (e.g. Caterpillar 3516, MTU 20V). Best efficiency at high load.',
-  },
-  {
-    name: 'Natural Gas — Reciprocating (100–500 kW)',
-    fuelType: 'Natural Gas',
-    fuelUnit: 'm³',
-    sfcBase: 0.280,  // m³/kWh (≈ 10 MJ/kWh ÷ 35.9 MJ/m³)
-    sfcMid:  0.300,
-    sfcPart: 0.360,
-    maintCost: 50,
-    serviceInterval: 500,
-    minorServiceCost: 3000,
-    majorServiceCost: 55000,
-    overhaulInterval: 12000,
-    co2Factor: 2.02,  // kgCO₂/m³ natural gas
-    notes: 'Lean-burn spark-ignited. Lower CO₂ than diesel. Requires pipeline or LPG/LNG supply.',
-  },
-  {
-    name: 'Natural Gas — Reciprocating (500–2000 kW)',
-    fuelType: 'Natural Gas',
-    fuelUnit: 'm³',
-    sfcBase: 0.250,
-    sfcMid:  0.265,
-    sfcPart: 0.320,
-    maintCost: 60,
-    serviceInterval: 1000,
-    minorServiceCost: 8000,
-    majorServiceCost: 150000,
-    overhaulInterval: 20000,
-    co2Factor: 2.02,
-    notes: 'e.g. Jenbacher J320, Caterpillar G3516. Good efficiency, lower emissions.',
-  },
-  {
-    name: 'Dual-Fuel Gas/Diesel (100–1000 kW)',
-    fuelType: 'Dual-Fuel',
-    fuelUnit: 'L-eq',
-    sfcBase: 0.220,
-    sfcMid:  0.240,
-    sfcPart: 0.290,
-    maintCost: 60,
-    serviceInterval: 500,
-    minorServiceCost: 4500,
-    majorServiceCost: 90000,
-    overhaulInterval: 18000,
-    co2Factor: 2.40,  // blended factor (70% gas substitution)
-    notes: 'Up to 70% gas substitution at full load. Diesel pilot injection always required. Flexible fuel source.',
-  },
-  {
-    name: 'LPG / Propane (50–500 kW)',
-    fuelType: 'LPG',
-    fuelUnit: 'L',
-    sfcBase: 0.310,  // LPG L/kWh (lower energy density than diesel)
-    sfcMid:  0.330,
-    sfcPart: 0.400,
-    maintCost: 45,
-    serviceInterval: 500,
-    minorServiceCost: 2500,
-    majorServiceCost: 40000,
-    overhaulInterval: 12000,
-    co2Factor: 1.55,  // kgCO₂/L LPG
-    notes: 'Common where reticulated gas unavailable. Higher fuel cost than diesel in most remote areas.',
-  },
-  {
-    name: 'HFO / Marine Diesel (>2 MW)',
-    fuelType: 'HFO',
-    fuelUnit: 'L',
-    sfcBase: 0.195,
-    sfcMid:  0.210,
-    sfcPart: 0.245,
-    maintCost: 80,
-    serviceInterval: 1000,
-    minorServiceCost: 20000,
-    majorServiceCost: 400000,
-    overhaulInterval: 40000,
-    co2Factor: 2.96,
-    notes: 'Medium-speed 4-stroke (e.g. Wärtsilä 34). Best SFC but complex fuel handling. Island power stations.',
-  },
-  {
-    name: 'Biodiesel B20 — Medium (100–500 kW)',
-    fuelType: 'Biodiesel B20',
-    fuelUnit: 'L',
-    sfcBase: 0.248,  // ~3% higher consumption than diesel
-    sfcMid:  0.263,
-    sfcPart: 0.310,
-    maintCost: 48,
-    serviceInterval: 500,
-    minorServiceCost: 2600,
-    majorServiceCost: 47000,
-    overhaulInterval: 14000,
-    co2Factor: 2.15,  // 20% bio offset
-    notes: 'Drop-in blend for standard diesel sets. Slightly higher SFC, lower net CO₂. Check OEM approval.',
-  },
-];
-
-const BATTERY_TYPES = [
-  { name: 'LFP (Lithium Iron Phosphate)',  dod: 0.9,  cycles: 6000,  efficiency: 0.92, degradation: 2   },
-  { name: 'NMC (Nickel Manganese Cobalt)', dod: 0.85, cycles: 4000,  efficiency: 0.94, degradation: 3   },
-  { name: 'Lead Acid (AGM)',               dod: 0.5,  cycles: 1500,  efficiency: 0.82, degradation: 5   },
-  { name: 'Vanadium Redox Flow',           dod: 0.95, cycles: 15000, efficiency: 0.75, degradation: 0.5 },
-];
-
-const PV_TYPES = [
-  { name: 'Mono PERC',            efficiency: 0.20,  degradation: 0.5,  tempCoeff: -0.35 },
-  { name: 'Bifacial Mono PERC',   efficiency: 0.21,  degradation: 0.45, tempCoeff: -0.35 },
-  { name: 'HJT (Heterojunction)', efficiency: 0.22,  degradation: 0.4,  tempCoeff: -0.26 },
-  { name: 'TOPCon',               efficiency: 0.225, degradation: 0.4,  tempCoeff: -0.30 },
-  { name: 'Thin Film (CdTe)',     efficiency: 0.17,  degradation: 0.7,  tempCoeff: -0.20 },
-];
-
-const TRACKING = [
-  { name: 'Fixed Tilt',          factor: 1.0  },
-  { name: 'Single Axis Tracker', factor: 1.22 },
-  { name: 'Dual Axis Tracker',   factor: 1.35 },
-];
-
-const fmtK = (v) => v >= 1e6 ? '$' + (v/1e6).toFixed(1) + 'M' : v >= 1e3 ? '$' + (v/1e3).toFixed(0) + 'K' : '$' + Math.round(v);
+const fmtK = (v) => { const a = Math.abs(v), sg = v < 0 ? '-' : ''; return a >= 1e6 ? sg + '$' + (a/1e6).toFixed(1) + 'M' : a >= 1e3 ? sg + '$' + (a/1e3).toFixed(0) + 'K' : sg + '$' + Math.round(a); };
 const fmtN = (v) => typeof v === 'number' ? v.toLocaleString('en-AU') : v;
 const C = { solar:'#f59e0b', battery:'#3b82f6', diesel:'#ef4444', load:'#10b981', card:'#1e293b' };
 
@@ -263,21 +62,8 @@ function IF({ label, value, onChange, unit, hint, step, min, max }) {
 
 const g = (cols, gap=10) => ({ display:'grid', gridTemplateColumns:`repeat(${cols},1fr)`, gap });
 const btnStyle = (on) => ({ padding:'5px 10px', borderRadius:6, border:'none', cursor:'pointer', fontSize:11, fontWeight:500, background:on?'#059669':'#1e293b', color:on?'#fff':'#94a3b8', marginRight:4, marginBottom:4 });
-const MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 const ttStyle = { background:'#0f172a', border:'1px solid #334155', borderRadius:8 };
 
-const CURVE_LOADS = [20, 40, 60, 80, 100];
-
-// Interpolate SFC from 5-point curve at any load %
-function interpSFC(curve, loadPct) {
-  const pct = Math.max(20, Math.min(100, loadPct * 100));
-  if (pct <= 20) return curve[0];
-  if (pct >= 100) return curve[4];
-  const idx = Math.floor((pct - 20) / 20);
-  const lo = CURVE_LOADS[idx], hi = CURVE_LOADS[idx + 1];
-  const t = (pct - lo) / (hi - lo);
-  return curve[idx] + (curve[idx + 1] - curve[idx]) * t;
-}
 
 // Interactive part-load curve: chart with draggable dots + editable table
 function PartLoadCurve({ curve, setCurve, fuelUnit }) {
@@ -441,36 +227,33 @@ function ThermalEditors({ overrides, setOverrides, model }) {
   );
 }
 
+// ---- config ↔ UI view mapping ------------------------------------------------
+// The UI keeps its v2.1 field names; these maps bind them to the engine Configuration.
+const getPath = (o, p) => p.split('.').reduce((a, k) => a?.[k], o);
+const setPath = (o, p, v) => { const ks = p.split('.'); const last = ks.pop(); ks.reduce((a, k) => a[k], o)[last] = v; };
+const ADV_MAP = {
+  pr: 'pv.prBase', soiling: 'pv.soilingPct', mismatch: 'pv.mismatchPct', inverterEff: 'pv.inverterEffPct', dcacRatio: 'pv.dcacRatio',
+  minPV: 'pv.minKWp', maxPV: 'pv.maxKWp', hours: 'battery.hours', crate: 'battery.cRate', minBatt: 'battery.minKWh', maxBatt: 'battery.maxKWh',
+  maxPow: 'battery.maxKW', battChargeSrc: 'battery.chargeSource', battReplacementYear: 'battery.calendarLifeYr', replCostPct: 'battery.replacementCostPct',
+  renewDays: 'targets.renewDays', dfStart: 'targets.dfStart', dfEnd: 'targets.dfEnd',
+  dieselSize: 'thermal.setSizeKW', dieselQty: 'thermal.qty', autoSize: 'thermal.autoSize', dieselMinLoad: 'thermal.minLoadPct',
+  spinningResvPct: 'thermal.spinningReservePct', maintBasis: 'thermal.maintBasis',
+};
+const COSTS_MAP = { pv: 'costs.pv', batt: 'costs.batt', diesel: 'costs.diesel', fuel: 'costs.fuel', bos: 'costs.bosPct', epc: 'costs.epcPct', land: 'costs.land' };
+const OPEX_MAP = {
+  pvOM: 'opex.pvOM', battOM: 'opex.battOM', dieselOM: 'opex.dieselOM', dieselOMauto: 'opex.dieselOMauto', insurance: 'opex.insurancePct',
+  siteManagement: 'opex.siteManagement', networkFees: 'opex.networkFees', spares: 'opex.spares', envCompliance: 'opex.envCompliance',
+  waterChem: 'opex.waterChem', remoteMonitoring: 'opex.remoteMonitoring',
+};
+const FIN_MAP = {
+  fuelEsc: 'finance.fuelEscPct', discount: 'finance.discountPct', projectLife: 'finance.projectLifeYr', inflationRate: 'finance.inflationPct',
+  baseCapexFactor: 'baseline.capexFactor', baseMaintFactor: 'baseline.maintFactor',
+};
+const viewOf = (cfg, map) => Object.fromEntries(Object.entries(map).map(([k, p]) => [k, getPath(cfg, p)]));
+const CAPEX_FILL = { 'Solar PV': C.solar, Battery: C.battery, Thermal: C.diesel, BOS: '#8b5cf6', EPC: '#10b981', Land: '#64748b' };
+
 export default function HybridPowerSizing() {
-  const [location, setLocation]       = useState(LOCATIONS[0]);
-  const [loads, setLoads]             = useState([...LOAD_PATTERNS.commercial.data]);
-  const [loadScale, setLoadScale]     = useState(1);
-  const [renewable, setRenewable]     = useState(70);
-  const [pvType, setPvType]           = useState(0);
-  const [tracking, setTracking]       = useState(0);
-  const [battType, setBattType]       = useState(0);
-  const [thermalModel, setThermalModel] = useState(1); // index into THERMAL_MODELS
-  const mkOverrides = (idx) => {
-    const m = THERMAL_MODELS[idx];
-    // Build 5-point curve at 20/40/60/80/100% from the 3 anchor values
-    const s20 = m.sfcPart + (m.sfcPart - m.sfcMid) * 0.33; // extrapolate below 30%
-    const s40 = m.sfcPart + (m.sfcMid - m.sfcPart) * 0.5;
-    const s60 = m.sfcMid;
-    const s80 = m.sfcMid + (m.sfcBase - m.sfcMid) * 0.5;
-    const s100 = m.sfcBase;
-    return {
-      sfcCurve: [s20, s40, s60, s80, s100].map(v => parseFloat(v.toFixed(4))),
-      co2Factor: m.co2Factor, maintCost: m.maintCost,
-      serviceInterval: m.serviceInterval, minorServiceCost: m.minorServiceCost,
-      majorServiceCost: m.majorServiceCost, overhaulInterval: m.overhaulInterval,
-    };
-  };
-  const [thermalOverrides, setThermalOverrides] = useState(() => mkOverrides(1));
-  const [costs, setCosts]             = useState({ pv:1100, batt:800, diesel:450, fuel:1.85, bos:15, epc:12, land:0 });
-  const [opex, setOpex]               = useState({ pvOM:15, battOM:10, dieselOM:0, dieselOMauto:true, insurance:0.5, siteManagement:0, networkFees:0, spares:0, envCompliance:0, waterChem:0, remoteMonitoring:0 });
-  const [finance, setFinance]         = useState({ fuelEsc:3, discount:8, projectLife:25, inflationRate:2.5 });
-  const [adv, setAdv]                 = useState({ pr:0.82, hours:4, crate:0.5, renewDays:0, dfStart:10, dfEnd:16, minPV:0, maxPV:15000, minBatt:0, maxBatt:50000, maxPow:15000, dieselSize:0, dieselQty:1, autoSize:true, battChargeSrc:'both', soiling:3, mismatch:2, inverterEff:96.5, dcacRatio:1.2, dieselMinLoad:30, spinningResvPct:10, battReplacementYear:12 });
-  const [projectInfo, setProjectInfo] = useState({ name:'Hybrid Power Feasibility Study', client:'', reference:'', engineer:'', date:new Date().toISOString().split('T')[0], revision:'A' });
+  const [cfg, setCfg]                 = useState(() => defaultConfig());
   const [results, setResults]         = useState(null);
   const [tab, setTab]                 = useState('config');
   const [subTab, setSubTab]           = useState('overview');
@@ -481,16 +264,32 @@ export default function HybridPowerSizing() {
 
   const showToast = (msg, dur=2500) => { setToast(msg); setTimeout(()=>setToast(''), dur); };
 
-  const getSolar = useCallback((m, lat) => {
-    const p=[7.4,6.6,5.9,4.8,3.9,3.6,3.8,4.6,5.7,6.8,7.5,7.7];
-    const d=[5.8,5.5,5.9,6.3,6.0,5.8,6.2,6.8,7.2,7.2,6.8,6.1];
-    const a=[7.2,6.8,6.5,5.8,5.0,4.5,5.0,5.8,6.8,7.5,7.6,7.5];
-    if (Math.abs(lat+31.95)<1) return p[m];
-    if (Math.abs(lat+12.46)<2) return d[m];
-    if (Math.abs(lat+23.70)<2) return a[m];
-    const b=[5.5,6,5.5,4.5,3.5,3,3.2,4,5,6,6.5,6];
-    return b[lat<0?m:(m+6)%12]*(1-Math.abs(lat)/90*0.4);
-  }, []);
+  // Immutable update of one or more config paths
+  const patch = (pairs) => setCfg(prev => { const next = structuredClone(prev); for (const [p, v] of pairs) setPath(next, p, v); return next; });
+  const setterFor = (map) => (obj) => patch(Object.entries(map).filter(([k]) => k in obj).map(([k, p]) => [p, obj[k]]));
+
+  // v2.1-shaped views and setters used by the JSX below
+  const loads = cfg.load.profile24, loadScale = cfg.load.loadScale, renewable = cfg.targets.renewablePct;
+  const location = cfg.site, pvType = cfg.pv.typeIndex, tracking = cfg.pv.trackingIndex, battType = cfg.battery.typeIndex;
+  const thermalModel = cfg.thermal.modelIndex, thermalOverrides = cfg.thermal.overrides, projectInfo = cfg.projectInfo;
+  const adv = viewOf(cfg, ADV_MAP), costs = viewOf(cfg, COSTS_MAP), opex = viewOf(cfg, OPEX_MAP), finance = viewOf(cfg, FIN_MAP);
+  const setAdv = setterFor(ADV_MAP), setCosts = setterFor(COSTS_MAP), setOpex = setterFor(OPEX_MAP), setFinance = setterFor(FIN_MAP);
+  const setLoads = (v) => patch([['load.profile24', v]]);
+  const setLoadScale = (v) => patch([['load.loadScale', v]]);
+  const setRenewable = (v) => patch([['targets.renewablePct', v]]);
+  const setPvType = (v) => patch([['pv.typeIndex', v]]);
+  const setTracking = (v) => patch([['pv.trackingIndex', v]]);
+  const setBattType = (v) => patch([['battery.typeIndex', v]]);
+  const setThermalModel = (v) => patch([['thermal.modelIndex', v]]);
+  const setThermalOverrides = (v) => patch([['thermal.overrides', v]]);
+  const mkOverrides = defaultThermalOverrides;
+  const setProjectInfo = (v) => patch([['projectInfo', v]]);
+  // Editing lat/lon away from a preset turns the site into "Custom"
+  const setLocation = (loc) => {
+    const preset = LOCATIONS.find(l => l.name === loc.name);
+    const moved = preset && preset.name !== 'Custom' && (preset.lat !== loc.lat || preset.lon !== loc.lon);
+    patch([['site', { name: moved ? 'Custom' : loc.name, lat: loc.lat, lon: loc.lon }]]);
+  };
 
   const setPattern = (key) => setLoads([...LOAD_PATTERNS[key].data]);
 
@@ -511,124 +310,51 @@ export default function HybridPowerSizing() {
     reader.readAsText(file);
   };
 
+  const applyLoaded = (res, label) => {
+    if (!res) return;
+    setCfg(res.config); setResults(null); setTab('config');
+    showToast(res.notices.length ? `⚠️ ${label}: ${res.notices.join(' ')}` : `✅ ${label}`, res.notices.length ? 8000 : 2500);
+  };
+
   const saveProject = () => {
-    localStorage.setItem('hybridConfig', JSON.stringify({loads,loadScale,renewable,location,projectInfo}));
-    showToast('✅ Saved to browser');
+    try { saveLocal(cfg); showToast('✅ Saved to browser (all inputs)'); } catch { showToast('❌ Browser storage unavailable', 4000); }
   };
 
-  const shareLink = () => {
-    const encoded=btoa(encodeURIComponent(JSON.stringify({loads,loadScale,renewable,location,projectInfo})));
-    navigator.clipboard.writeText(`${window.location.href.split('?')[0]}?config=${encoded}`).then(()=>showToast('🔗 Link copied!',3000));
-  };
-
-  useEffect(()=>{
+  const shareLink = async () => {
     try {
-      const saved=localStorage.getItem('hybridConfig');
-      if(saved){const c=JSON.parse(saved);if(c.loads)setLoads(c.loads);if(c.loadScale!==undefined)setLoadScale(c.loadScale);if(c.renewable!==undefined)setRenewable(c.renewable);if(c.location)setLocation(c.location);if(c.projectInfo)setProjectInfo(c.projectInfo);}
-    } catch {}
+      const { url, tooLong } = await shareUrl(cfg, window.location.href);
+      if (tooLong) { showToast('⚠️ Configuration too large for a link — use Export instead', 5000); return; }
+      await navigator.clipboard.writeText(url); showToast('🔗 Link copied!', 3000);
+    } catch { showToast('❌ Could not create link', 4000); }
+  };
+
+  const exportProject = () => { exportFile(cfg); showToast('📁 Project file downloaded'); };
+  const importProject = async (e) => {
+    const file = e.target.files[0]; if (!file) return;
+    applyLoaded(await importFile(file), 'Project loaded'); e.target.value = '';
+  };
+
+  // On load: a share link wins over the browser save
+  useEffect(()=>{
+    (async () => {
+      try {
+        const fromLink = await fromLocation(window.location);
+        if (fromLink) { applyLoaded(fromLink, 'Loaded shared configuration'); return; }
+        const saved = loadLocal();
+        if (saved) { setCfg(saved.config); if (saved.notices.length) showToast('⚠️ ' + saved.notices.join(' '), 8000); }
+      } catch {}
+    })();
   },[]);
 
   const calc = async () => {
     setIsCalculating(true); setWarnings([]);
     await new Promise(r=>setTimeout(r,60));
     try {
-      const w=[];
-      const dS = { ...THERMAL_MODELS[thermalModel], ...thermalOverrides };
-      const sL=loads.map(l=>l*loadScale);
-      const avg=sL.reduce((a,b)=>a+b)/24;
-      if(avg<=0) throw new Error('Invalid loads');
-      const peak=Math.max(...sL), minLoad=Math.min(...sL);
-      const lf=avg/peak, annual=avg*8760, renew=annual*renewable/100;
-      const tF=TRACKING[tracking].factor, pvS=PV_TYPES[pvType], bS=BATTERY_TYPES[battType];
-      const ePR=adv.pr*tF;
-      const avgSol=Array.from({length:12},(_,i)=>getSolar(i,location.lat)).reduce((a,b)=>a+b)/12;
-      const yldPerKWp=avgSol*365*ePR;
-      let pv=renew/yldPerKWp, dfLoad=0;
-      if(adv.renewDays>0){for(let h=adv.dfStart;h<adv.dfEnd;h++)dfLoad+=sL[h%24];pv+=dfLoad*adv.renewDays*1.3/yldPerKWp;w.push('Sized for '+adv.renewDays+' thermal-free days');}
-      let batt=avg*adv.hours/bS.dod;
-      if(adv.renewDays>0) batt=Math.max(batt,dfLoad/((adv.dfEnd-adv.dfStart)||1)*6/bS.dod);
-      let pow=Math.min(batt*adv.crate,peak*(1+adv.spinningResvPct/100));
-      pv=Math.max(adv.minPV,Math.min(adv.maxPV,pv));
-      const pvInv=Math.round(pv/adv.dcacRatio);
-      batt=Math.max(adv.minBatt,Math.min(adv.maxBatt,batt)); pow=Math.max(0,Math.min(adv.maxPow,pow));
-      let dCap,dQty;
-      if(adv.autoSize){dCap=peak*1.2;dQty=1;}
-      else{dQty=Math.max(1,adv.dieselQty);dCap=adv.dieselSize*dQty;if(dCap<peak)w.push('Thermal capacity ('+Math.round(dCap)+'kW) < peak ('+Math.round(peak)+'kW)');}
-      let dEn=annual-renew;
-      if(adv.renewDays>0) dEn=Math.max(0,dEn-dfLoad*adv.renewDays*0.8);
-      const dlf=dCap>0?dEn/8760/dCap:0;
-      // Interpolate SFC from 5-point curve at operating load factor
-      const sfcEff = parseFloat(interpSFC(thermalOverrides.sfcCurve, Math.max(0.2, dlf)).toFixed(4));
-      const fuel=dEn*sfcEff;
-      if(dlf<0.3&&renewable>70) w.push('Low thermal load factor: '+(dlf*100).toFixed(0)+'%');
-      if(dS.fuelType==='Natural Gas') w.push('Natural gas SFC in m³/kWh — update fuel price to $/m³');
-      if(dS.fuelType==='LPG') w.push('LPG pricing typically $0.80–$1.20/L delivered remote AU');
-      const pvCost=pv*costs.pv, battCost=batt*costs.batt, dCostC=dCap*costs.diesel;
-      const bosCost=(pvCost+battCost)*costs.bos/100, epcCost=(pvCost+battCost+dCostC+bosCost)*costs.epc/100;
-      const hCap=pvCost+battCost+dCostC+bosCost+epcCost+costs.land, dCap2=peak*1.2*costs.diesel*1.1;
-      const projLife=finance.projectLife, bRY=adv.battReplacementYear;
-      let hNPV=-hCap,dNPV=-dCap2,cumH=hCap,cumD=dCap2;
-      const cf=[{year:0,hybridCumulative:-hCap,dieselCumulative:-dCap2,savings:0}];
-      const dOMr=opex.dieselOMauto?dS.maintCost:opex.dieselOM;
-      const fSO=(opex.siteManagement||0)+(opex.networkFees||0)+(opex.spares||0)+(opex.envCompliance||0)+(opex.waterChem||0)+(opex.remoteMonitoring||0);
-      const insCost=hCap*opex.insurance/100;
-      for(let y=1;y<=projLife;y++){
-        const d=Math.pow(1+finance.discount/100,-y),fe=Math.pow(1+finance.fuelEsc/100,y-1),inf=Math.pow(1+finance.inflationRate/100,y-1);
-        const pvOM=pv*opex.pvOM*inf,battOM=batt*opex.battOM*inf,dOM=dCap*dOMr*inf;
-        const insOM=insCost*inf,siteOM=fSO*inf,fuelH=fuel*costs.fuel*fe;
-        const hO=pvOM+battOM+dOM+fuelH+insOM+siteOM;
-        const dFuel=annual*sfcEff*costs.fuel*fe,dMaint=peak*1.2*dS.maintCost*1.5*inf,dInsOM=dCap2*opex.insurance/100*inf;
-        const dO=dMaint+dFuel+dInsOM;
-        let hY=hO; if(y===bRY){const rc=batt*costs.batt*0.7;hY+=rc;hNPV-=rc*d;}
-        hNPV-=hO*d;dNPV-=dO*d;cumH+=hY;cumD+=dO;
-        cf.push({year:y,hybridCumulative:-cumH,dieselCumulative:-cumD,savings:cumD-cumH,hybridAnnual:hY,dieselAnnual:dO});
-      }
-      const mon=Array.from({length:12},(_,i)=>{
-        const s=getSolar(i,location.lat)*pv*30*ePR,l=avg*24*30,dg=Math.max(0,l-s),fm=dg*sfcEff;
-        return{month:MONTHS[i],solar:Math.round(s),diesel:Math.round(dg),load:Math.round(l),solarHours:getSolar(i,location.lat).toFixed(1),fuelLitres:Math.round(fm),fuelCost:Math.round(fm*costs.fuel),renewFraction:Math.round((s/l)*100)};
-      });
-      const seasons=['Summer','Autumn','Winter','Spring'].map((name,idx)=>{
-        const m=[0,3,6,9][idx],sh=getSolar(m,location.lat),minSOC=batt*(1-bS.dod),maxSOC=batt;
-        let battSOC=minSOC,dayData=[];
-        for(let day=0;day<3;day++){dayData=[];for(let h=0;h<24;h++){
-          const sBefore=battSOC,sgDC=h>=6&&h<=18?pv*(sh*Math.PI/24)*Math.sin(((h-6)/12)*Math.PI)*ePR:0;
-          const sg=Math.min(sgDC,pvInv);let bc=0,bd=0,dg=0,curt=0;
-          const avail=Math.max(0,battSOC-minSOC),space=Math.max(0,maxSOC-battSOC),net=sg-sL[h];
-          if(net>0){if(adv.battChargeSrc==='pv'||adv.battChargeSrc==='both'){const ci=Math.min(net,pow,space/bS.efficiency);bc=ci*bS.efficiency;battSOC+=bc;curt=Math.max(0,net-ci);}else{curt=net;}}
-          else if(net<0){const def=-net;if(avail>1){bd=Math.min(def,pow,avail);battSOC-=bd;}const still=def-bd;if(still>0.1)dg=still;}
-          dayData.push({hour:h,load:Math.round(sL[h]),solar:Math.round(Math.max(0,sg)),battDischarge:Math.round(bd),diesel:Math.round(dg),curtailed:Math.round(curt),soc:Math.round((sBefore/batt)*100)});
-        }}
-        const hourly=dayData,ts=hourly.reduce((a,h)=>a+h.solar,0),td=hourly.reduce((a,h)=>a+h.diesel,0),tl=hourly.reduce((a,h)=>a+h.load,0),tc=hourly.reduce((a,h)=>a+h.curtailed,0);
-        return{name,data:hourly,totalSolar:ts,totalDiesel:td,totalLoad:tl,totalCurtailed:tc,renewFraction:Math.round(ts/tl*100)};
-      });
-      const co2Factor = dS.co2Factor;
-      const co2D=annual*sfcEff*co2Factor/1000,co2H=dEn*sfcEff*co2Factor/1000,co2S=co2D-co2H;
-      const sensFuel=[1.2,1.5,1.85,2.2,2.6,3.0].map(fp=>{
-        let sH=hCap,sD=dCap2;
-        for(let y=1;y<=projLife;y++){const fe=Math.pow(1+finance.fuelEsc/100,y-1),inf=Math.pow(1+finance.inflationRate/100,y-1);sH+=(pv*opex.pvOM+batt*opex.battOM+dCap*dOMr+insCost+fSO)*inf+fuel*fp*fe;sD+=(peak*1.2*dS.maintCost*1.5+dCap2*opex.insurance/100)*inf+annual*sfcEff*fp*fe;if(y===bRY)sH+=batt*costs.batt*0.7;}
-        return{fuelPrice:'$'+fp.toFixed(2),hybridLCOE:(sH/(annual*projLife)).toFixed(3),dieselLCOE:(sD/(annual*projLife)).toFixed(3),savings:Math.round((sD-sH)/1000)};
-      });
-      const sensRenew=[30,50,70,85,95].map(rp=>{const rE=annual*rp/100,rPv=rE/yldPerKWp,rBatt=avg*(rp>80?6:4)/bS.dod;return{renewPct:rp+'%',capex:Math.round((rPv*costs.pv+rBatt*costs.batt+dCap*costs.diesel)/1000),pvSize:Math.round(rPv),battSize:Math.round(rBatt)};});
-      setWarnings(w);
-      const y1pvOM=pv*opex.pvOM,y1bOM=batt*opex.battOM,y1dOM=dCap*dOMr,y1Fuel=fuel*costs.fuel,y1Ins=insCost,y1Site=fSO;
-      const y1HO=y1pvOM+y1bOM+y1dOM+y1Fuel+y1Ins+y1Site,y1DF=annual*sfcEff*costs.fuel,y1DM=peak*1.2*dS.maintCost*1.5,y1DI=dCap2*opex.insurance/100,y1DO=y1DF+y1DM+y1DI;
-      const capexBreakdown=[{name:'Solar PV',value:Math.round(pvCost),fill:C.solar},{name:'Battery',value:Math.round(battCost),fill:C.battery},{name:'Thermal',value:Math.round(dCostC),fill:C.diesel},{name:'BOS',value:Math.round(bosCost),fill:'#8b5cf6'},{name:'EPC',value:Math.round(epcCost),fill:'#10b981'}].filter(d=>d.value>0);
-      setResults({
-        pv:Math.round(pv),pvInverter:pvInv,dcacRatio:adv.dcacRatio,batt:Math.round(batt),pow:Math.round(pow),diesel:Math.round(dCap),dSize:adv.autoSize?Math.round(dCap):adv.dieselSize,dQty,
-        thermalModelName: dS.name, thermalFuelType: dS.fuelType, thermalFuelUnit: dS.fuelUnit,
-        annual:Math.round(annual),renew:Math.round(renew),dEn:Math.round(dEn),hCap:Math.round(hCap),dCap2:Math.round(dCap2),pvCost:Math.round(pvCost),battCost:Math.round(battCost),dCostC:Math.round(dCostC),bosCost:Math.round(bosCost),epcCost:Math.round(epcCost),
-        hOpex:Math.round((cumH-hCap)/projLife),dOpex:Math.round((cumD-dCap2)/projLife),savings:Math.round((cumD-cumH)/projLife),npv:Math.round(dNPV-hNPV),
-        payback:((hCap-dCap2)/((cumD-cumH)/projLife)).toFixed(1),lcoeH:(cumH/(annual*projLife)).toFixed(3),lcoeD:(cumD/(annual*projLife)).toFixed(3),
-        mon,cf,seasons,capexBreakdown,avg:Math.round(avg),peak:Math.round(peak),minLoad:Math.round(minLoad),loadFactor:(lf*100).toFixed(1),
-        fuel:Math.round(fuel),co2S:Math.round(co2S),co2D:Math.round(co2D),co2H:Math.round(co2H),treesEquiv:Math.round(co2S*1000/22),lf:(dlf*100).toFixed(1),
-        dieselRunHrs:Math.round(dEn/(dCap*dlf||1)),dieselFuelAnn:Math.round(fuel),dieselOnlyFuelAnn:Math.round(annual*sfcEff),
-        sensFuel,sensRenew,effectivePR:(ePR*100).toFixed(1),sfcEff:sfcEff.toFixed(3),
-        pvToLoad:(pv/peak).toFixed(1),battHoursActual:(batt/avg).toFixed(1),pvCF:((pv>0?renew/pv/8760:0)*100).toFixed(1),
-        y1pvOM:Math.round(y1pvOM),y1bOM:Math.round(y1bOM),y1dOM:Math.round(y1dOM),y1Fuel:Math.round(y1Fuel),y1Ins:Math.round(y1Ins),y1Site:Math.round(y1Site),y1HO:Math.round(y1HO),
-        y1DF:Math.round(y1DF),y1DM:Math.round(y1DM),y1DI:Math.round(y1DI),y1DO:Math.round(y1DO),
-      });
+      const r = runQuick(cfg);
+      setWarnings(r.warnings.map(w => w.message));
+      setResults({ ...r, capexBreakdown: r.capexBreakdown.map(d => ({ ...d, fill: CAPEX_FILL[d.name] || '#64748b' })) });
       setTab('results'); setSubTab('overview'); showToast('✅ Calculation complete');
-    } catch(err) { showToast('❌ '+(err.message||'Error'), 4000); }
+    } catch(err) { showToast('❌ '+(err.message||'Error'), 6000); }
     finally { setIsCalculating(false); }
   };
 
@@ -664,7 +390,7 @@ ${pi.engineer?`<div>Prepared by: <span>${pi.engineer}</span></div>`:''}
 <div class="card"><div class="v">${fmtN(r.pv)} kWp</div><div class="l">Solar PV</div></div>
 <div class="card"><div class="v">${fmtN(r.batt)} kWh</div><div class="l">Battery</div></div>
 <div class="card"><div class="v">${fmtN(r.diesel)} kW</div><div class="l">${dm.fuelType} Generator</div></div>
-<div class="card"><div class="v">${r.payback} yr</div><div class="l">Payback</div></div>
+<div class="card"><div class="v">${r.payback} yr</div><div class="l">Simple Payback</div></div>
 </div>
 <div class="hl"><div style="font-size:24px;font-weight:700;color:#059669">${fmtK(r.npv)} NPV Savings over ${finance.projectLife} Years</div>
 <p style="color:#065f46;margin-top:6px">Annual savings: <strong>${fmtK(r.savings)}</strong> · CO₂ reduction: <strong>${fmtN(r.co2S)} t/yr</strong></p></div>
@@ -720,12 +446,14 @@ ${pi.engineer?`<div>Prepared by: <span>${pi.engineer}</span></div>`:''}
         <div style={{display:'flex',alignItems:'flex-start',justifyContent:'space-between',marginBottom:24}}>
           <div>
             <h1 style={{fontSize:26,fontWeight:700,background:'linear-gradient(90deg,#34d399,#22d3ee)',WebkitBackgroundClip:'text',WebkitTextFillColor:'transparent',marginBottom:4}}>⚡ Hybrid Power System Sizing</h1>
-            <p style={{color:'#475569',fontSize:12}}>v2.1 · Solar · Battery · Thermal Generation · Remote Australia</p>
+            <p style={{color:'#475569',fontSize:12}}>v2.2 · Quick mode · Solar · Battery · Thermal Generation · Remote Australia</p>
           </div>
           <div style={{display:'flex',gap:8,flexWrap:'wrap'}}>
-            {r&&<button onClick={generateReport} style={{display:'flex',alignItems:'center',gap:6,padding:'9px 14px',background:'#059669',border:'none',borderRadius:8,color:'#fff',cursor:'pointer',fontSize:13,fontWeight:600}}><Download size={14}/>Export</button>}
+            {r&&<button onClick={generateReport} style={{display:'flex',alignItems:'center',gap:6,padding:'9px 14px',background:'#059669',border:'none',borderRadius:8,color:'#fff',cursor:'pointer',fontSize:13,fontWeight:600}}><Download size={14}/>Export Report</button>}
             <button onClick={saveProject} style={{display:'flex',alignItems:'center',gap:6,padding:'9px 12px',background:'#1e293b',border:'1px solid #334155',borderRadius:8,color:'#94a3b8',cursor:'pointer',fontSize:12}}><Save size={13}/>Save</button>
             <button onClick={shareLink} style={{display:'flex',alignItems:'center',gap:6,padding:'9px 12px',background:'#1e293b',border:'1px solid #334155',borderRadius:8,color:'#94a3b8',cursor:'pointer',fontSize:12}}><Share2 size={13}/>Share</button>
+            <button onClick={exportProject} title="Download the full project as a .json file" style={{display:'flex',alignItems:'center',gap:6,padding:'9px 12px',background:'#1e293b',border:'1px solid #334155',borderRadius:8,color:'#94a3b8',cursor:'pointer',fontSize:12}}><Download size={13}/>Export Project</button>
+            <label title="Open a project .json file" style={{display:'flex',alignItems:'center',gap:6,padding:'9px 12px',background:'#1e293b',border:'1px solid #334155',borderRadius:8,color:'#94a3b8',cursor:'pointer',fontSize:12}}><Upload size={13}/>Import Project<input type="file" accept=".json,application/json" onChange={importProject} style={{display:'none'}}/></label>
           </div>
         </div>
 
@@ -763,12 +491,12 @@ ${pi.engineer?`<div>Prepared by: <span>${pi.engineer}</span></div>`:''}
                   </select>
                 </div>
                 <IF label="Latitude" value={location.lat} onChange={e=>setLocation({...location,lat:parseFloat(e.target.value)||0})}/>
-                <IF label="Longitude" value={location.lon} onChange={e=>setLocation({...location,lon:parseFloat(e.target.value)||0})}/>
+                <IF label="Longitude" hint="Not yet modelled in Quick mode — used for hourly weather data in Detailed mode (spec 002)" value={location.lon} onChange={e=>setLocation({...location,lon:parseFloat(e.target.value)||0})}/>
               </div>
               <div style={{background:'#0f172a',borderRadius:8,padding:'12px 16px',marginTop:10}}>
                 <div style={{fontSize:11,color:'#64748b',marginBottom:8}}>Monthly Peak Sun Hours</div>
                 <div style={{display:'flex',gap:3,alignItems:'flex-end',height:56}}>
-                  {Array.from({length:12},(_,i)=>{const v=getSolar(i,location.lat);return(
+                  {Array.from({length:12},(_,i)=>{const v=monthlyIrradiance(i,location.lat);return(
                     <div key={i} style={{flex:1,display:'flex',flexDirection:'column',alignItems:'center',gap:2}}>
                       <div style={{fontSize:9,color:'#f59e0b',fontWeight:600}}>{v.toFixed(1)}</div>
                       <div style={{width:'100%',background:'linear-gradient(to top,#f59e0b,#fbbf24)',borderRadius:2,height:(v/8*36)+'px'}}/>
@@ -823,7 +551,7 @@ ${pi.engineer?`<div>Prepared by: <span>${pi.engineer}</span></div>`:''}
                   <select value={tracking} onChange={e=>setTracking(+e.target.value)} style={sel}>{TRACKING.map((t,i)=><option key={i} value={i}>{t.name} (×{t.factor})</option>)}</select></div>
               </div>
               <div style={g(4)}>
-                <IF label="Performance Ratio" value={adv.pr} onChange={e=>setAdv({...adv,pr:parseFloat(e.target.value)||0.82})} step="0.01" hint="Typical 0.75-0.85 for remote"/>
+                <IF label="Base PR (other losses)" value={adv.pr} onChange={e=>setAdv({...adv,pr:parseFloat(e.target.value)||0.93})} step="0.01" hint="System losses not listed separately: DC/AC cabling, availability, LID, near shading. Typical 0.90–0.95. Soiling, mismatch, inverter and temperature are applied on top."/>
                 <IF label="Soiling Loss" value={adv.soiling} onChange={e=>setAdv({...adv,soiling:+e.target.value})} unit="%" hint="Remote sites typically 3-8%"/>
                 <IF label="Mismatch Loss" value={adv.mismatch} onChange={e=>setAdv({...adv,mismatch:+e.target.value})} unit="%"/>
                 <IF label="Inverter Eff" value={adv.inverterEff} onChange={e=>setAdv({...adv,inverterEff:+e.target.value})} unit="%" step="0.5"/>
@@ -843,7 +571,8 @@ ${pi.engineer?`<div>Prepared by: <span>${pi.engineer}</span></div>`:''}
               <div style={g(4)}>
                 <IF label="Storage Hours" value={adv.hours} onChange={e=>setAdv({...adv,hours:+e.target.value})} unit="hr" hint="Hours of average load (2-8 typical)"/>
                 <IF label="C-Rate" value={adv.crate} onChange={e=>setAdv({...adv,crate:+e.target.value})} hint="Power/energy ratio (0.25-1.0)"/>
-                <IF label="Replacement Year" value={adv.battReplacementYear} onChange={e=>setAdv({...adv,battReplacementYear:+e.target.value})} hint="LFP typically ~12-15yr"/>
+                <IF label="Calendar Life" value={adv.battReplacementYear} onChange={e=>setAdv({...adv,battReplacementYear:+e.target.value})} unit="yr" hint="Replacement happens at the first of: calendar life, rated cycle life, or capacity fade to 80 %."/>
+                <IF label="Replacement Cost" value={adv.replCostPct} onChange={e=>setAdv({...adv,replCostPct:+e.target.value})} unit="% of initial" hint="Battery replacement cost as % of initial battery CAPEX (default 70 %)"/>
                 <IF label="Thermal-Free Days" value={adv.renewDays} onChange={e=>setAdv({...adv,renewDays:+e.target.value})} hint="Consecutive thermal-free days target"/>
               </div>
             </Collapsible>
@@ -895,14 +624,14 @@ ${pi.engineer?`<div>Prepared by: <span>${pi.engineer}</span></div>`:''}
                 <div style={g(2)}>
                   <div style={{display:'flex',alignItems:'center'}}>
                     <label style={{fontSize:12,color:'#94a3b8',display:'flex',alignItems:'center',gap:6,cursor:'pointer'}}>
-                      <input type="checkbox" checked={adv.autoSize} onChange={e=>setAdv({...adv,autoSize:e.target.checked})} style={{accentColor:'#10b981'}}/>Auto-size to peak load ×1.2
+                      <input type="checkbox" checked={adv.autoSize} onChange={e=>setAdv({...adv,autoSize:e.target.checked})} style={{accentColor:'#10b981'}}/>Auto-size: one set at peak load + spinning reserve
                     </label>
                   </div>
                 </div>
                 {!adv.autoSize&&<div style={{...g(3),marginTop:10}}><IF label="Unit Size (kW)" value={adv.dieselSize} onChange={e=>setAdv({...adv,dieselSize:+e.target.value})}/><IF label="Quantity" value={adv.dieselQty} onChange={e=>setAdv({...adv,dieselQty:+e.target.value})} min="1"/></div>}
                 <div style={{...g(3),marginTop:10}}>
                   <IF label="Min Load Factor" value={adv.dieselMinLoad} onChange={e=>setAdv({...adv,dieselMinLoad:+e.target.value})} unit="%" hint="Minimum before shutdown — typically 25-35%. Gas sets can run lower."/>
-                  <IF label="Spinning Reserve" value={adv.spinningResvPct} onChange={e=>setAdv({...adv,spinningResvPct:+e.target.value})} unit="%" hint="Additional headroom above peak load"/>
+                  <IF label="Spinning Reserve" value={adv.spinningResvPct} onChange={e=>setAdv({...adv,spinningResvPct:+e.target.value})} unit="%" hint="Headroom above peak load: sets the auto-sized generator rating and caps battery power"/>
                 </div>
               </div>
 
@@ -925,9 +654,16 @@ ${pi.engineer?`<div>Prepared by: <span>${pi.engineer}</span></div>`:''}
                   <IF label="PV O&M ($/kWp/yr)" value={opex.pvOM} onChange={e=>setOpex({...opex,pvOM:+e.target.value})}/>
                   <IF label="Batt O&M ($/kWh/yr)" value={opex.battOM} onChange={e=>setOpex({...opex,battOM:+e.target.value})}/>
                   <IF label="Insurance %" value={opex.insurance} onChange={e=>setOpex({...opex,insurance:+e.target.value})} unit="% CAPEX/yr"/>
-                  <IF label="Site Mgmt ($/mo)" value={opex.siteManagement} onChange={e=>setOpex({...opex,siteManagement:+e.target.value})}/>
-                  <IF label="Remote Monitor ($/mo)" value={opex.remoteMonitoring} onChange={e=>setOpex({...opex,remoteMonitoring:+e.target.value})}/>
-                  <IF label="Spares ($/mo)" value={opex.spares} onChange={e=>setOpex({...opex,spares:+e.target.value})}/>
+                  <IF hint="Incremental cost of the hybrid over thermal-only, per month" label="Site Mgmt ($/mo)" value={opex.siteManagement} onChange={e=>setOpex({...opex,siteManagement:+e.target.value})}/>
+                  <IF hint="Incremental cost of the hybrid over thermal-only, per month" label="Remote Monitor ($/mo)" value={opex.remoteMonitoring} onChange={e=>setOpex({...opex,remoteMonitoring:+e.target.value})}/>
+                  <IF hint="Incremental cost of the hybrid over thermal-only, per month" label="Spares ($/mo)" value={opex.spares} onChange={e=>setOpex({...opex,spares:+e.target.value})}/>
+                </div>
+                <div style={{display:'flex',alignItems:'center',gap:8,marginTop:6}}>
+                  <span style={{fontSize:12,color:'#94a3b8'}}>Thermal maintenance basis:</span>
+                  <select value={adv.maintBasis} onChange={e=>setAdv({...adv,maintBasis:e.target.value})} style={{...sel,width:'auto',fontSize:12}}>
+                    <option value="perKW">$/kW/yr rate × running hours</option>
+                    <option value="hours">Service intervals &amp; costs (hours)</option>
+                  </select>
                 </div>
                 <label style={{fontSize:12,color:'#94a3b8',display:'flex',alignItems:'center',gap:6,cursor:'pointer',marginTop:6}}>
                   <input type="checkbox" checked={opex.dieselOMauto} onChange={e=>setOpex({...opex,dieselOMauto:e.target.checked})} style={{accentColor:'#10b981'}}/>Auto thermal O&M from generator class ({currentThermal.maintCost} $/kW/yr)
@@ -942,6 +678,8 @@ ${pi.engineer?`<div>Prepared by: <span>${pi.engineer}</span></div>`:''}
                 <IF label="Fuel Escalation" value={finance.fuelEsc} onChange={e=>setFinance({...finance,fuelEsc:+e.target.value})} unit="% p.a."/>
                 <IF label="Inflation" value={finance.inflationRate} onChange={e=>setFinance({...finance,inflationRate:+e.target.value})} unit="% p.a."/>
                 <IF label="Project Life" value={finance.projectLife} onChange={e=>setFinance({...finance,projectLife:+e.target.value})} unit="years"/>
+                <IF label="Thermal-Only CAPEX Factor" value={finance.baseCapexFactor} step="0.05" onChange={e=>setFinance({...finance,baseCapexFactor:+e.target.value})} unit="×" hint="Multiplier on the thermal-only CAPEX (same fleet and $/kW as the hybrid). 1.0 = like-for-like."/>
+                <IF label="Thermal-Only Maint. Factor" value={finance.baseMaintFactor} step="0.05" onChange={e=>setFinance({...finance,baseMaintFactor:+e.target.value})} unit="×" hint="Multiplier on thermal-only maintenance. 1.0 = same rates as the hybrid's generators."/>
               </div>
             </Collapsible>
 
@@ -967,13 +705,13 @@ ${pi.engineer?`<div>Prepared by: <span>${pi.engineer}</span></div>`:''}
                   <Stat label="Solar PV Array" value={`${fmtN(r.pv)} kWp`} sub={`${fmtN(r.pvInverter)} kW AC inverter`} color="#f59e0b"/>
                   <Stat label="Battery Storage" value={`${fmtN(r.batt)} kWh`} sub={`${fmtN(r.pow)} kW power`} color="#3b82f6"/>
                   <Stat label="Thermal Backup" value={`${fmtN(r.diesel)} kW`} sub={`${r.thermalFuelType} · LF ${r.lf}%`} color="#ef4444"/>
-                  <Stat label="Renewable Fraction" value={`${renewable}%`} sub={`${fmtN(r.renew)} kWh/yr`} color="#10b981"/>
+                  <Stat label="Renewable Fraction" value={`${r.renewAchievedPct}%`} sub={`${fmtN(r.renew)} kWh/yr · target ${renewable}%`} color="#10b981"/>
                 </div>
                 <div style={{...g(4),marginBottom:14}}>
                   <Stat label="Total CAPEX" value={fmtK(r.hCap)} sub={`vs ${fmtK(r.dCap2)} thermal-only`} color="#a78bfa"/>
                   <Stat label="NPV Savings" value={fmtK(r.npv)} sub={`over ${finance.projectLife} years`} color="#22c55e"/>
-                  <Stat label="Simple Payback" value={`${r.payback} yr`} color="#22d3ee"/>
-                  <Stat label="LCOE Hybrid" value={`$${r.lcoeH}/kWh`} sub={`vs $${r.lcoeD}/kWh thermal`} color="#fb923c"/>
+                  <Stat label="Simple Payback" value={r.payback==='n/a'?'n/a':`${r.payback} yr`} sub="undiscounted, on extra CAPEX" color="#22d3ee"/>
+                  <Stat label="LCOE Hybrid" value={`$${r.lcoeH}/kWh`} sub={`vs $${r.lcoeD}/kWh thermal · levelised`} color="#fb923c"/>
                 </div>
                 <div style={g(2)}>
                   <div style={{background:'#1e293b',borderRadius:10,padding:16,border:'1px solid #334155'}}>
@@ -987,7 +725,7 @@ ${pi.engineer?`<div>Prepared by: <span>${pi.engineer}</span></div>`:''}
                   <div style={{background:'#1e293b',borderRadius:10,padding:16,border:'1px solid #334155'}}>
                     <div style={{fontSize:13,fontWeight:600,marginBottom:10,color:'#94a3b8'}}>Key Metrics</div>
                     <table style={{width:'100%',fontSize:13,borderCollapse:'collapse'}}>
-                      {[['Avg Load',fmtN(r.avg)+' kW'],['Peak Load',fmtN(r.peak)+' kW'],['Annual Energy',fmtN(r.annual)+' kWh'],['Load Factor',r.loadFactor+'%'],['PV/Load Ratio',r.pvToLoad+'×'],['PV Cap Factor',r.pvCF+'%'],['Effective PR',r.effectivePR+'%'],['Thermal SFC',r.sfcEff+' '+r.thermalFuelUnit+'/kWh'],['Annual Fuel',fmtN(r.dieselFuelAnn)+' '+r.thermalFuelUnit],['Thermal-Only Fuel',fmtN(r.dieselOnlyFuelAnn)+' '+r.thermalFuelUnit]].map(([k,v],i)=>(
+                      {[['Avg Load',fmtN(r.avg)+' kW'],['Peak Load',fmtN(r.peak)+' kW'],['Annual Energy',fmtN(r.annual)+' kWh'],['Load Factor',r.loadFactor+'%'],['PV/Load Ratio',r.pvToLoad+'×'],['PV Cap Factor',r.pvCF+'%'],['Effective PR',r.effectivePR+'%'],['Thermal SFC (hybrid / thermal-only)',r.sfcEff+' / '+r.sfcBaseline+' '+r.thermalFuelUnit+'/kWh'],['Thermal LF running (hybrid / thermal-only)',r.lf+'% / '+r.lfBaseline+'%'],['Specific Yield',fmtN(r.yieldPerKWp)+' kWh/kWp/yr'],['PV Array Area',fmtN(r.pvAreaM2)+' m²'],['Battery Life',(r.battery.lifeYr??'—')+' yr ('+r.battery.limitedBy+')'],['Battery Cycles',fmtN(r.battery.cyclesPerYear)+' /yr'],['Annual Fuel',fmtN(r.dieselFuelAnn)+' '+r.thermalFuelUnit],['Thermal-Only Fuel',fmtN(r.dieselOnlyFuelAnn)+' '+r.thermalFuelUnit]].map(([k,v],i)=>(
                         <tr key={i} style={{borderBottom:'1px solid #334155'}}>
                           <td style={{padding:'5px 0',color:'#94a3b8'}}>{k}</td>
                           <td style={{padding:'5px 0',textAlign:'right',color:'#e2e8f0',fontWeight:500}}>{v}</td>
@@ -1056,7 +794,7 @@ ${pi.engineer?`<div>Prepared by: <span>${pi.engineer}</span></div>`:''}
             {subTab==='operations'&&(
               <div>
                 <div style={{...g(4),marginBottom:14}}>
-                  <Stat label="Thermal Run Hours" value={fmtN(r.dieselRunHrs)+' hr'} color="#ef4444"/>
+                  <Stat label="Thermal Run Hours" value={fmtN(r.dieselRunHrs)+' hr'} sub={`LF ${r.lf}% · SFC ${r.sfcEff} ${r.thermalFuelUnit}/kWh (thermal-only: LF ${r.lfBaseline}%, SFC ${r.sfcBaseline})`} color="#ef4444"/>
                   <Stat label={`Annual Fuel (Hybrid)`} value={fmtN(r.dieselFuelAnn)+' '+r.thermalFuelUnit} color="#ef4444"/>
                   <Stat label={`Annual Fuel (Thermal Only)`} value={fmtN(r.dieselOnlyFuelAnn)+' '+r.thermalFuelUnit} color="#ef4444"/>
                   <Stat label="Fuel Saved" value={fmtN(r.dieselOnlyFuelAnn-r.dieselFuelAnn)+' '+r.thermalFuelUnit} sub={Math.round((1-r.dieselFuelAnn/r.dieselOnlyFuelAnn)*100)+'% reduction'} color="#10b981"/>
@@ -1104,6 +842,14 @@ ${pi.engineer?`<div>Prepared by: <span>${pi.engineer}</span></div>`:''}
                     <Area dataKey="dieselCumulative" name="Thermal Only" fill="#ef444422" stroke="#ef4444" strokeWidth={2}/>
                     <Line dataKey="savings" name="Cumulative Savings" stroke="#22c55e" strokeWidth={2} dot={false}/>
                   </ComposedChart></ResponsiveContainer>
+                </div>
+                <div style={{background:'#1e293b',borderRadius:10,padding:16,border:'1px solid #334155',marginBottom:14}}>
+                  <div style={{fontSize:13,fontWeight:600,marginBottom:10,color:'#94a3b8'}}>Basis of Financial Results</div>
+                  <table style={{width:'100%',fontSize:13,borderCollapse:'collapse'}}><tbody>
+                    {[['Discount rate',r.basis.discountPct+' %'],['Fuel escalation',r.basis.fuelEscPct+' % p.a.'],['Inflation (O&M, replacements)',r.basis.inflationPct+' % p.a.'],['Project life',r.basis.projectLifeYr+' years'],['NPV','Hybrid vs thermal-only, discounted, year-0 CAPEX'],['LCOE','Levelised: discounted life-cycle cost ÷ discounted energy served'],['Payback','Simple (undiscounted) on the extra CAPEX'],['Battery',r.basis.replacements],['Thermal maintenance',r.basis.maintBasis],['Thermal-only adjustments',r.basis.baselineFactors]].map(([k,v],i)=>(
+                      <tr key={i} style={{borderBottom:'1px solid #334155'}}><td style={{padding:'5px 0',color:'#94a3b8',width:'38%'}}>{k}</td><td style={{padding:'5px 0',color:'#e2e8f0'}}>{v}</td></tr>
+                    ))}
+                  </tbody></table>
                 </div>
                 <div style={{background:'#1e293b',borderRadius:10,padding:16,border:'1px solid #334155'}}>
                   <div style={{fontSize:13,fontWeight:600,marginBottom:10,color:'#94a3b8'}}>Year 1 OPEX Detail</div>
@@ -1175,7 +921,7 @@ ${pi.engineer?`<div>Prepared by: <span>${pi.engineer}</span></div>`:''}
                 </div>
                 <div style={{background:'#1e293b',borderRadius:10,padding:16,border:'1px solid #334155',marginBottom:14}}>
                   <div style={{fontSize:13,fontWeight:600,marginBottom:12,color:'#94a3b8'}}>Monthly CO₂ Comparison</div>
-                  <ResponsiveContainer width="100%" height={210}><BarChart data={r.mon.map(m=>({month:m.month,thermalOnly:Math.round(m.load*0.0027*0.245),hybrid:Math.round(m.fuelLitres*2.7/1000)}))}>
+                  <ResponsiveContainer width="100%" height={210}><BarChart data={r.mon.map(m=>({month:m.month,thermalOnly:m.co2Baseline,hybrid:m.co2Hybrid}))}>
                     <CartesianGrid strokeDasharray="3 3" stroke="#334155"/>
                     <XAxis dataKey="month" tick={{fill:'#94a3b8',fontSize:12}}/>
                     <YAxis tick={{fill:'#94a3b8',fontSize:11}} label={{value:'tCO₂',angle:-90,position:'insideLeft',fill:'#94a3b8',fontSize:11}}/>

@@ -1,0 +1,179 @@
+{
+  "name": "perth-commercial",
+  "description": "Perth, commercial profile, 70 % RE, default equipment and costs",
+  "config": {
+    "schemaVersion": 3,
+    "projectInfo": {
+      "name": "Hybrid Power Feasibility Study",
+      "client": "",
+      "reference": "",
+      "engineer": "",
+      "date": "2026-11-27",
+      "revision": "A"
+    },
+    "site": {
+      "name": "Perth, WA",
+      "lat": -31.95,
+      "lon": 115.86
+    },
+    "load": {
+      "profile24": [
+        200,
+        200,
+        200,
+        200,
+        200,
+        250,
+        400,
+        600,
+        700,
+        750,
+        800,
+        800,
+        750,
+        800,
+        800,
+        750,
+        700,
+        600,
+        500,
+        400,
+        350,
+        300,
+        250,
+        200
+      ],
+      "loadScale": 1
+    },
+    "targets": {
+      "renewablePct": 70,
+      "renewDays": 0,
+      "dfStart": 10,
+      "dfEnd": 16
+    },
+    "pv": {
+      "typeIndex": 0,
+      "trackingIndex": 0,
+      "prBase": 0.93,
+      "soilingPct": 3,
+      "mismatchPct": 2,
+      "inverterEffPct": 96.5,
+      "dcacRatio": 1.2,
+      "minKWp": 0,
+      "maxKWp": 15000
+    },
+    "battery": {
+      "typeIndex": 0,
+      "hours": 4,
+      "cRate": 0.5,
+      "minKWh": 0,
+      "maxKWh": 50000,
+      "maxKW": 15000,
+      "chargeSource": "both",
+      "calendarLifeYr": 12,
+      "replacementCostPct": 70
+    },
+    "thermal": {
+      "modelIndex": 1,
+      "overrides": {
+        "sfcCurve": [
+          0.3148,
+          0.2775,
+          0.255,
+          0.2475,
+          0.24
+        ],
+        "co2Factor": 2.68,
+        "maintCost": 45,
+        "serviceInterval": 500,
+        "minorServiceCost": 2500,
+        "majorServiceCost": 45000,
+        "overhaulInterval": 15000
+      },
+      "autoSize": true,
+      "setSizeKW": 0,
+      "qty": 1,
+      "minLoadPct": 30,
+      "spinningReservePct": 10,
+      "maintBasis": "perKW"
+    },
+    "costs": {
+      "pv": 1100,
+      "batt": 800,
+      "diesel": 450,
+      "fuel": 1.85,
+      "bosPct": 15,
+      "epcPct": 12,
+      "land": 0
+    },
+    "opex": {
+      "pvOM": 15,
+      "battOM": 10,
+      "dieselOM": 0,
+      "dieselOMauto": true,
+      "insurancePct": 0.5,
+      "siteManagement": 0,
+      "networkFees": 0,
+      "spares": 0,
+      "envCompliance": 0,
+      "waterChem": 0,
+      "remoteMonitoring": 0
+    },
+    "finance": {
+      "fuelEscPct": 3,
+      "discountPct": 8,
+      "projectLifeYr": 25,
+      "inflationPct": 2.5
+    },
+    "baseline": {
+      "capexFactor": 1,
+      "maintFactor": 1
+    }
+  },
+  "tolerance": {
+    "energyPct": 0.5,
+    "financePct": 1,
+    "sizeAbs": 1
+  },
+  "checkedBy": "",
+  "checkedDate": "",
+  "expected": {
+    "pv": 1833,
+    "pvInverter": 1527,
+    "batt": 2167,
+    "pow": 880,
+    "diesel": 880,
+    "renew": 2989350,
+    "dEn": 1281150,
+    "fuel": 379413,
+    "dieselOnlyFuelAnn": 1111088,
+    "sfcEff": 0.296,
+    "sfcBaseline": 0.26,
+    "hCap": 5272692,
+    "dCap2": 443520,
+    "npv": 11046078,
+    "lcoeH": 0.406,
+    "lcoeD": 0.648,
+    "co2S": 1961
+  },
+  "legacy": {
+    "pv": 1755,
+    "pvInverter": 1462,
+    "batt": 2167,
+    "pow": 880,
+    "diesel": 960,
+    "renew": 2989350,
+    "dEn": 1281150,
+    "fuel": 403306,
+    "dieselOnlyFuelAnn": 1344353,
+    "sfcEff": 0.315,
+    "sfcBaseline": null,
+    "hCap": 5202591,
+    "dCap2": 475200,
+    "npv": -18301092,
+    "lcoeH": 0.352,
+    "lcoeD": 0.875,
+    "co2S": 2522,
+    "_note": "v2.1 outputs for the same inputs (v2.1 used PR 0.82 and ignored several inputs; its NPV sign was inverted). Comparison only."
+  }
+}
