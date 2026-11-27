@@ -18,6 +18,12 @@
 - Solar resource uses real monthly averages only for Perth, Darwin and Alice Springs. All other locations use a latitude formula.
 - The load is a single 24-hour profile repeated every day.
 
+## Clarifications
+
+### Session 2026-11-27
+
+- Q: Where does a Custom location get hourly data? → A: Upload a PVGIS/TMY CSV; otherwise fall back to the nearest preset site with a warning.
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Detailed mode: annual results from an hourly simulation (Priority: P1)
@@ -80,7 +86,7 @@ an external reference yield (e.g. PVGIS) within 5 % for the same losses.
 **Acceptance Scenarios**:
 
 1. **Given** a preset location, **When** Detailed mode runs, **Then** the hourly irradiance and ambient temperature data for that site are used, and the data source is shown.
-2. **Given** a Custom location, **When** the user supplies coordinates, **Then** [NEEDS CLARIFICATION: how should Custom sites get hourly data? Options: (a) user uploads a TMY/PVGIS CSV; (b) fall back to the nearest preset site with a warning; (c) both].
+2. **Given** a Custom location, **When** the user supplies coordinates, **Then** the user may upload a PVGIS/TMY hourly CSV for that site. If none is uploaded, the nearest preset site's data is used and a warning names the site and its distance.
 3. **Given** an 8760-row load CSV, **When** uploaded, **Then** it replaces the repeated daily profile. Rows not equal to 8760 are rejected with a clear message.
 4. **Given** the 24-hour profile, **When** monthly scaling factors are entered, **Then** each month's load is scaled accordingly.
 
@@ -122,7 +128,7 @@ they do. It replaces the current 4-season preview.
 - **FR-005**: Fuel MUST be calculated per set per hour from that set's SFC curve at its actual loading.
 - **FR-006**: The battery model MUST respect usable capacity (DoD), charge/discharge power limits, round-trip efficiency, a min SOC reserve and annual capacity fade.
 - **FR-007**: PV output MUST use hourly irradiance and temperature with the PR and loss chain from spec 001, plus inverter clipping at the AC rating.
-- **FR-008**: The tool MUST ship hourly typical-year solar and temperature data for all preset locations, with the source recorded.
+- **FR-008**: The tool MUST ship hourly typical-year solar and temperature data for all preset locations, with the source recorded. Custom locations accept an uploaded PVGIS/TMY hourly CSV, or else fall back to the nearest preset site with a warning.
 - **FR-009**: The tool MUST accept an 8760-hour load CSV and monthly scaling of the 24-hour profile.
 - **FR-010**: Results MUST include annual energy balance, renewable fraction (delivered to load), curtailment, unserved energy, generator hours/starts/fuel per set, diesel-off hours, battery throughput and equivalent cycles, and hours of reserve shortfall.
 - **FR-011**: Battery replacement timing (spec 001 FR-005) MUST use the simulated cycle count in Detailed mode.

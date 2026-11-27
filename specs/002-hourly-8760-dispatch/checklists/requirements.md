@@ -13,7 +13,7 @@
 
 ## Requirement Completeness
 
-- [ ] No [NEEDS CLARIFICATION] markers remain
+- [x] No [NEEDS CLARIFICATION] markers remain
 - [x] Requirements are testable and unambiguous
 - [x] Success criteria are measurable
 - [x] Success criteria are technology-agnostic (no implementation details)
@@ -31,6 +31,6 @@
 
 ## Notes
 
-- Open clarifications: 1 open: hourly data source for Custom locations (US3 scenario 2).
+- Clarifications resolved 2026-11-27 (see spec Clarifications section).
 - Engineering parameters (SFC, PR, PDS-ENG-007 numbering, SS brand hex values) are domain requirements, not implementation choices, so they stay in the spec on purpose.
 - The "Background" section records current behaviour at commit 566e549 for traceability.

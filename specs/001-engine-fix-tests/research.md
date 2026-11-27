@@ -1,0 +1,39 @@
+# Research: 001 Engine Fix-Up
+
+## R1. Effective PR loss chain (FR-003)
+
+- **Decision**: `PR_eff = PR_base × (1 − soiling) × (1 − mismatch) × (η_inv / η_inv_ref) × f_temp × tracking_factor`, where `η_inv_ref = 0.965` (the value assumed already embedded in the default PR of 0.82). The default PR of 0.82 is redefined as "PR excluding soiling, mismatch, temperature and inverter", and its default becomes 0.90 so the default effective PR stays ≈ 0.80.
+- **Rationale**: Keeps the default outputs close to the current ones while making each loss explicit and editable, with no double counting.
+- **Alternatives rejected**: Applying the new losses on top of 0.82 double-counts losses (effective PR ≈ 0.72, too pessimistic). A full PVsyst-style loss tree is too heavy for Quick mode.
+
+## R2. Temperature derate without hourly weather
+
+- **Decision**: `T_cell = T_amb_daytime_mean + (NOCT − 20)/800 × G_avg_daytime`, with NOCT = 45 °C. `f_temp = 1 + γ × (T_cell − 25)`, where γ is the PV type's temperature coefficient (%/°C ÷ 100). A monthly daytime ambient mean is added to each preset location record (source: BoM climate statistics, recorded in `locations.js`).
+- **Rationale**: This is the standard NOCT method and is adequate for monthly-average Quick mode. Spec 002 replaces it with hourly temperatures.
+
+## R3. Battery cycles in Quick mode (FR-005)
+
+- **Decision**: Equivalent full cycles/yr ≈ (annual battery discharge energy) ÷ (usable capacity). Annual discharge is estimated from the 4-season preview (mean daily discharge × 365). Replacement year = min(calendar life, ⌊rated cycles ÷ cycles per yr⌋), repeating through the project life. Capacity fade uses the battery type's degradation %/yr.
+- **Rationale**: Uses data the engine already produces. Spec 002 refines it with the 8760 count.
+
+## R4. Thermal-only baseline (FR-006)
+
+- **Decision**: Thermal-only fleet = the same set size and quantity rule as the hybrid (auto: ≥ peak × (1 + reserve)). LF_base = average load ÷ online capacity. SFC_base = interpSFC(curve, LF_base). CAPEX uses the same $/kW. Maintenance uses the same $/kW/yr or hours basis. New inputs `baselineCapexFactor` and `baselineMaintFactor` default to 1.0.
+- **Rationale**: Principle II. The old ×1.1/×1.5 factors had no documented basis.
+
+## R5. Hours-based generator maintenance (FR-007)
+
+- **Decision**: Annual maintenance = run hours ÷ serviceInterval × minorServiceCost + run hours ÷ overhaulInterval × majorServiceCost. The user picks "$/kW/yr" or "hours-based". Run hours = generator energy ÷ (capacity × LF).
+
+## R6. Min load flag in Quick mode (FR-008)
+
+- **Decision**: If the generator LF falls below the min load %, warn, and report the energy that would need to be curtailed: (minLoad × capacity × run hours) − generator energy.
+
+## R7. Share link size (FR-010)
+
+- **Decision**: Share the full config as JSON → deflate (native `CompressionStream`) → base64url in `#cfg=` (a hash, not a query, so it is never sent to a server). If the result exceeds 8,000 characters, show a notice and offer Export file instead. Older `?config=` links are still read.
+- **Alternatives rejected**: Adding the lz-string dependency. The native API is enough for modern browsers.
+
+## R8. Test framework
+
+- **Decision**: Vitest, which shares Vite config, is fast and uses ESM natively. Reference tolerances are ±0.5 % on energy/fuel, ±1 % on financials and ±1 kW/kWh on sizes.
